@@ -1,6 +1,7 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { useApp } from '../context/AppContext';
 import { StatusIndicator } from '../components/common/StatusIndicator';
+import { FaceScannerPanel } from '../components/driver/FaceScannerPanel';
 import * as apiService from '../services/apiService';
 import {
   Play,
@@ -644,6 +645,12 @@ export const DriverDashboardScreen: React.FC = () => {
                 )}
               </div>
             )}
+
+            {/* Day-Scholar Face Scanning Verification Panel */}
+            <FaceScannerPanel
+              tripId={activeTrip?.trip_id}
+              shuttleLabel={assignedShuttle?.shuttle_number}
+            />
           </div>
         </div>
       </div>

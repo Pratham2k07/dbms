@@ -2,6 +2,7 @@ import dotenv from 'dotenv';
 import path from 'path';
 import fs from 'fs';
 import mysql from 'mysql2/promise';
+import pg from 'pg';
 
 dotenv.config();
 if (!process.env.MYSQL_USER) {
@@ -190,12 +191,36 @@ const poolConfig: any = {
   ...(useSsl ? { ssl: { rejectUnauthorized: false } } : {})
 };
 
-const rawPool = mysql.createPool(poolConfig);
+const usePostgres = Boolean(process.env.DATABASE_URL);
 
-console.log(`[Database] Connected to MySQL Server (${detectedSocket ? `Socket: ${detectedSocket}` : `${mysqlHost}:${mysqlPort}`})/${mysqlDatabase}${useSsl ? ' (SSL Enabled)' : ''}`);
+const pgPool = usePostgres
+  ? new pg.Pool({
+      connectionString: process.env.DATABASE_URL,
+      ssl: { rejectUnauthorized: false },
+      max: 20
+    })
+  : null;
+
+const rawPool = !usePostgres ? mysql.createPool(poolConfig) : (null as any);
+
+if (usePostgres) {
+  console.log('[Database] Connected to Supabase PostgreSQL via DATABASE_URL');
+} else {
+  console.log(`[Database] Connected to MySQL Server (${detectedSocket ? `Socket: ${detectedSocket}` : `${mysqlHost}:${mysqlPort}`})/${mysqlDatabase}${useSsl ? ' (SSL Enabled)' : ''}`);
+}
 
 export const pool = {
   connect: async () => {
+    if (usePostgres && pgPool) {
+      const client = await pgPool.connect();
+      return {
+        query: async (text: string, params?: any[]) => {
+          const res = await client.query(text, params);
+          return { rows: res.rows, rowCount: res.rowCount ?? res.rows.length };
+        },
+        release: () => client.release()
+      };
+    }
     const conn = await rawPool.getConnection();
     return {
       query: async (text: string, params?: any[]) => {
@@ -207,9 +232,17 @@ export const pool = {
     };
   },
   query: async (text: string, params?: any[]) => {
+    if (usePostgres && pgPool) {
+      const res = await pgPool.query(text, params);
+      return { rows: res.rows, rowCount: res.rowCount ?? res.rows.length };
+    }
     return executeOnMysql(rawPool, text, params);
   },
   end: async () => {
+    if (usePostgres && pgPool) {
+      await pgPool.end();
+      return;
+    }
     await rawPool.end();
   }
 };
@@ -219,7 +252,9 @@ export const query = async <T = any>(
   params?: any[]
 ): Promise<QueryResult<T>> => {
   const start = Date.now();
-  const res = await executeOnMysql(rawPool, text, params);
+  const res = usePostgres && pgPool
+    ? await pgPool.query(text, params).then((r) => ({ rows: r.rows, rowCount: r.rowCount ?? r.rows.length }))
+    : await executeOnMysql(rawPool, text, params);
   const duration = Date.now() - start;
   if (process.env.NODE_ENV === 'development' && duration > 500) {
     console.log(`[SLOW QUERY] ${text} - ${duration}ms`);

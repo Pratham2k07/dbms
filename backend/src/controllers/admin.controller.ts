@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import bcrypt from 'bcryptjs';
 import { query } from '../config/db.js';
+import { sendBusPassEmail } from '../services/email.service.js';
 
 export const getAdminStats = async (_req: Request, res: Response): Promise<void> => {
   try {
@@ -54,7 +55,7 @@ export const getUsers = async (_req: Request, res: Response): Promise<void> => {
 
 export const createUser = async (req: Request, res: Response): Promise<void> => {
   try {
-    const { name, email, password, role, phone_number, roll_no, license_no, designation, department } = req.body;
+    const { name, email, password, role, phone_number, roll_no, license_no, designation, department, photo_data_url } = req.body;
 
     if (!name || !name.trim()) {
       res.status(400).json({ success: false, message: 'Name is required' });
@@ -106,9 +107,30 @@ export const createUser = async (req: Request, res: Response): Promise<void> => 
     );
 
     // Insert into subclass table
+    let emailResult: { sent: boolean; messageId?: string; reason?: string } | undefined;
     if (cleanRole === 'student') {
       const cleanRoll = roll_no?.trim() || `ROLL-${Date.now().toString(36).toUpperCase().slice(-6)}`;
       await query('INSERT INTO students (student_id, roll_no) VALUES ($1, $2)', [userId, cleanRoll]);
+      const passId = `BUS-2026-${cleanRoll.toUpperCase().slice(-3)}`;
+      const issuedAt = new Date().toLocaleDateString('en-IN', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric'
+      });
+      try {
+        emailResult = await sendBusPassEmail({
+          to: cleanEmail,
+          name: name.trim(),
+          rollNo: cleanRoll.toUpperCase(),
+          passId,
+          routeCode: 'R-01',
+          issuedAt,
+          photoDataUrl: typeof photo_data_url === 'string' ? photo_data_url : undefined
+        });
+      } catch (mailErr: any) {
+        console.error('[Email Service] Failed to send bus pass email:', mailErr);
+        emailResult = { sent: false, reason: mailErr?.message || 'SMTP error' };
+      }
     } else if (cleanRole === 'driver') {
       const cleanLicense = license_no?.trim() || `RJ14-${Date.now().toString().slice(-6)}`;
       await query('INSERT INTO drivers (driver_id, license_no) VALUES ($1, $2)', [userId, cleanLicense]);
@@ -123,6 +145,7 @@ export const createUser = async (req: Request, res: Response): Promise<void> => 
     res.status(201).json({
       success: true,
       message: `${cleanRole.toUpperCase()} user created successfully`,
+      emailStatus: emailResult,
       user: {
         user_id: userId,
         name: name.trim(),

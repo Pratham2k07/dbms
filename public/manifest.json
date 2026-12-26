@@ -1,0 +1,24 @@
+{
+  "name": "JKLU Shuttle",
+  "short_name": "JKLU Shuttle",
+  "description": "Official real-time university shuttle tracking system for JK Lakshmipat University.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#FBFBF9",
+  "theme_color": "#121316",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "/jklu-logo.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/jklu-logo.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
