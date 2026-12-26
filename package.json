@@ -27,6 +27,8 @@
     "leaflet": "^1.9.4",
     "lucide-react": "^0.460.0",
     "mysql2": "^3.24.6",
+    "nodemailer": "^11.4.0",
+    "pg": "^8.23.1",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "socket.io": "^4.8.1",
