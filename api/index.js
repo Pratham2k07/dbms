@@ -21,6 +21,7 @@ import dotenv from "dotenv";
 import path from "path";
 import fs from "fs";
 import mysql from "mysql2/promise";
+import pg from "pg";
 dotenv.config();
 if (!process.env.MYSQL_USER) {
   dotenv.config({ path: path.resolve(process.cwd(), ".env") });
@@ -164,10 +165,30 @@ var poolConfig = {
   charset: "utf8mb4",
   ...useSsl ? { ssl: { rejectUnauthorized: false } } : {}
 };
-var rawPool = mysql.createPool(poolConfig);
-console.log(`[Database] Connected to MySQL Server (${detectedSocket ? `Socket: ${detectedSocket}` : `${mysqlHost}:${mysqlPort}`})/${mysqlDatabase}${useSsl ? " (SSL Enabled)" : ""}`);
+var usePostgres = Boolean(process.env.DATABASE_URL);
+var pgPool = usePostgres ? new pg.Pool({
+  connectionString: process.env.DATABASE_URL,
+  ssl: { rejectUnauthorized: false },
+  max: 20
+}) : null;
+var rawPool = !usePostgres ? mysql.createPool(poolConfig) : null;
+if (usePostgres) {
+  console.log("[Database] Connected to Supabase PostgreSQL via DATABASE_URL");
+} else {
+  console.log(`[Database] Connected to MySQL Server (${detectedSocket ? `Socket: ${detectedSocket}` : `${mysqlHost}:${mysqlPort}`})/${mysqlDatabase}${useSsl ? " (SSL Enabled)" : ""}`);
+}
 var pool = {
   connect: async () => {
+    if (usePostgres && pgPool) {
+      const client = await pgPool.connect();
+      return {
+        query: async (text, params) => {
+          const res = await client.query(text, params);
+          return { rows: res.rows, rowCount: res.rowCount ?? res.rows.length };
+        },
+        release: () => client.release()
+      };
+    }
     const conn = await rawPool.getConnection();
     return {
       query: async (text, params) => {
@@ -179,15 +200,23 @@ var pool = {
     };
   },
   query: async (text, params) => {
+    if (usePostgres && pgPool) {
+      const res = await pgPool.query(text, params);
+      return { rows: res.rows, rowCount: res.rowCount ?? res.rows.length };
+    }
     return executeOnMysql(rawPool, text, params);
   },
   end: async () => {
+    if (usePostgres && pgPool) {
+      await pgPool.end();
+      return;
+    }
     await rawPool.end();
   }
 };
 var query = async (text, params) => {
   const start = Date.now();
-  const res = await executeOnMysql(rawPool, text, params);
+  const res = usePostgres && pgPool ? await pgPool.query(text, params).then((r) => ({ rows: r.rows, rowCount: r.rowCount ?? r.rows.length })) : await executeOnMysql(rawPool, text, params);
   const duration = Date.now() - start;
   if (process.env.NODE_ENV === "development" && duration > 500) {
     console.log(`[SLOW QUERY] ${text} - ${duration}ms`);
@@ -2506,6 +2535,117 @@ import { Router as Router7 } from "express";
 
 // backend/src/controllers/admin.controller.ts
 import bcrypt3 from "bcryptjs";
+
+// backend/src/services/email.service.ts
+import nodemailer from "nodemailer";
+var sendBusPassEmail = async (payload) => {
+  const host = process.env.SMTP_HOST || "smtp.gmail.com";
+  const port = Number(process.env.SMTP_PORT || 465);
+  const secure = port === 465;
+  const user = process.env.SMTP_USER;
+  const pass = process.env.SMTP_PASS;
+  const from = process.env.SMTP_FROM || `"JKLU Shuttle Service" <${user}>`;
+  if (!user || !pass) {
+    console.warn(
+      `[Email Service] SMTP_USER / SMTP_PASS not set in backend/.env. Skipping real email to ${payload.to}.`
+    );
+    return {
+      sent: false,
+      reason: "SMTP credentials not configured in backend/.env"
+    };
+  }
+  const transporter = nodemailer.createTransport({
+    host,
+    port,
+    secure,
+    auth: { user, pass }
+  });
+  const attachments = [];
+  let photoHtml = "";
+  if (payload.photoDataUrl && payload.photoDataUrl.startsWith("data:image/")) {
+    const matches = payload.photoDataUrl.match(/^data:(image\/\w+);base64,(.+)$/);
+    if (matches) {
+      const mimeType = matches[1];
+      const base64Data = matches[2];
+      const ext = mimeType.split("/")[1] || "png";
+      attachments.push({
+        filename: `student-${payload.rollNo}.${ext}`,
+        content: Buffer.from(base64Data, "base64"),
+        contentType: mimeType,
+        cid: "studentphoto"
+      });
+      photoHtml = `<img src="cid:studentphoto" alt="${payload.name}" style="width:72px;height:72px;border-radius:12px;object-fit:cover;border:2px solid #2B8A3E;" />`;
+    }
+  }
+  if (!photoHtml) {
+    photoHtml = `<div style="width:72px;height:72px;border-radius:12px;background:#262626;color:#34D399;font-size:28px;font-weight:bold;line-height:72px;text-align:center;">${payload.name.charAt(0).toUpperCase()}</div>`;
+  }
+  const html = `
+  <div style="font-family:Arial,Helvetica,sans-serif;max-width:520px;margin:0 auto;background:#FBFBF9;border:1px solid #E5E7EB;border-radius:16px;overflow:hidden;">
+    <div style="background:#121316;padding:20px 24px;color:#ffffff;">
+      <div style="font-size:11px;letter-spacing:2px;text-transform:uppercase;color:#E8590C;font-weight:bold;">
+        JK Lakshmipat University \u2022 Transport Cell
+      </div>
+      <h2 style="margin:6px 0 0 0;font-size:20px;">Shuttle Facility Enrollment Confirmed</h2>
+    </div>
+
+    <div style="padding:24px;color:#1F2937;font-size:14px;line-height:1.6;">
+      <p style="margin-top:0;">Dear <strong>${payload.name}</strong>,</p>
+      <p>
+        You have been successfully enrolled in the <strong>JKLU Shuttle Bus Facility</strong>.
+        Your transport fee is verified and your <strong>face-scan boarding access</strong> is now active.
+      </p>
+      <p>
+        Please find your official digital <strong>Student Bus Pass</strong> below:
+      </p>
+
+      <div style="background:#121316;color:#ffffff;border-radius:14px;padding:18px;margin:20px 0;">
+        <table style="width:100%;border-collapse:collapse;">
+          <tr>
+            <td style="font-size:10px;letter-spacing:1.8px;color:#E8590C;font-weight:bold;text-transform:uppercase;padding-bottom:12px;">
+              JKLU STUDENT BUS PASS
+            </td>
+            <td style="text-align:right;padding-bottom:12px;">
+              <span style="background:#14532D;color:#4ADE80;font-size:10px;font-weight:bold;padding:3px 10px;border-radius:999px;">
+                PAID
+              </span>
+            </td>
+          </tr>
+          <tr>
+            <td style="vertical-align:top;width:84px;">
+              ${photoHtml}
+            </td>
+            <td style="vertical-align:top;padding-left:10px;font-family:monospace;font-size:12px;line-height:1.7;">
+              <div style="font-size:15px;font-weight:bold;color:#ffffff;font-family:Arial,sans-serif;">${payload.name}</div>
+              <div style="color:#D1D5DB;">Roll No: <strong style="color:#ffffff;">${payload.rollNo}</strong></div>
+              <div style="color:#4ADE80;">Pass ID: <strong>${payload.passId}</strong></div>
+              <div style="color:#D1D5DB;">Route: ${payload.routeCode || "R-01"}</div>
+            </td>
+          </tr>
+        </table>
+        <div style="border-top:1px solid #27272A;margin-top:12px;padding-top:8px;font-size:10px;font-family:monospace;color:#9CA3AF;">
+          Issued: ${payload.issuedAt} &nbsp;\u2022&nbsp; Valid for enrolled academic session
+        </div>
+      </div>
+
+      <p style="font-size:12px;color:#6B7280;margin-bottom:0;">
+        Note: Boarding verification is done via automatic face scan inside the shuttle. For any issues, contact the JKLU Transport Desk at +91 141 710 7500.
+      </p>
+    </div>
+  </div>
+  `;
+  const info = await transporter.sendMail({
+    from,
+    to: payload.to,
+    subject: `JKLU Shuttle Bus Pass \u2014 ${payload.passId} (${payload.rollNo})`,
+    html,
+    attachments
+  });
+  console.log(`[Email Service] Bus pass email sent to ${payload.to} (messageId: ${info.messageId})`);
+  return { sent: true, messageId: info.messageId };
+};
+
+// backend/src/controllers/admin.controller.ts
 var getAdminStats = async (_req, res) => {
   try {
     const [routesCount, stopsCount, shuttlesCount, driversCount, tripsCount, activeTripsCount, usersCount] = await Promise.all([
@@ -2555,7 +2695,7 @@ var getUsers = async (_req, res) => {
 };
 var createUser = async (req, res) => {
   try {
-    const { name, email, password, role, phone_number, roll_no, license_no, designation, department } = req.body;
+    const { name, email, password, role, phone_number, roll_no, license_no, designation, department, photo_data_url } = req.body;
     if (!name || !name.trim()) {
       res.status(400).json({ success: false, message: "Name is required" });
       return;
@@ -2582,7 +2722,7 @@ var createUser = async (req, res) => {
     const salt = await bcrypt3.genSalt(10);
     const passwordHash = await bcrypt3.hash(password.trim(), salt);
     const lastUserRes = await query(
-      "SELECT user_id FROM users WHERE user_id REGEXP '^USR-[0-9]+$' ORDER BY CAST(SUBSTRING(user_id, 5) AS UNSIGNED) DESC LIMIT 1"
+      process.env.DATABASE_URL ? "SELECT user_id FROM users WHERE user_id ~ '^USR-[0-9]+$' ORDER BY CAST(SUBSTRING(user_id FROM 5) AS INTEGER) DESC LIMIT 1" : "SELECT user_id FROM users WHERE user_id REGEXP '^USR-[0-9]+$' ORDER BY CAST(SUBSTRING(user_id, 5) AS UNSIGNED) DESC LIMIT 1"
     );
     let nextNum = 1;
     if (lastUserRes.rows.length > 0) {
@@ -2596,9 +2736,30 @@ var createUser = async (req, res) => {
       "INSERT INTO users (user_id, name, email, password_hash, phone_number, role) VALUES ($1, $2, $3, $4, $5, $6)",
       [userId, name.trim(), cleanEmail, passwordHash, phone_number?.trim() || null, cleanRole]
     );
+    let emailResult;
     if (cleanRole === "student") {
       const cleanRoll = roll_no?.trim() || `ROLL-${Date.now().toString(36).toUpperCase().slice(-6)}`;
       await query("INSERT INTO students (student_id, roll_no) VALUES ($1, $2)", [userId, cleanRoll]);
+      const passId = `BUS-2026-${cleanRoll.toUpperCase().slice(-3)}`;
+      const issuedAt = (/* @__PURE__ */ new Date()).toLocaleDateString("en-IN", {
+        day: "2-digit",
+        month: "short",
+        year: "numeric"
+      });
+      try {
+        emailResult = await sendBusPassEmail({
+          to: cleanEmail,
+          name: name.trim(),
+          rollNo: cleanRoll.toUpperCase(),
+          passId,
+          routeCode: "R-01",
+          issuedAt,
+          photoDataUrl: typeof photo_data_url === "string" ? photo_data_url : void 0
+        });
+      } catch (mailErr) {
+        console.error("[Email Service] Failed to send bus pass email:", mailErr);
+        emailResult = { sent: false, reason: mailErr?.message || "SMTP error" };
+      }
     } else if (cleanRole === "driver") {
       const cleanLicense = license_no?.trim() || `RJ14-${Date.now().toString().slice(-6)}`;
       await query("INSERT INTO drivers (driver_id, license_no) VALUES ($1, $2)", [userId, cleanLicense]);
@@ -2612,6 +2773,7 @@ var createUser = async (req, res) => {
     res.status(201).json({
       success: true,
       message: `${cleanRole.toUpperCase()} user created successfully`,
+      emailStatus: emailResult,
       user: {
         user_id: userId,
         name: name.trim(),

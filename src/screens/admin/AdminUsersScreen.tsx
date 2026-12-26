@@ -120,7 +120,7 @@ export const AdminUsersScreen: React.FC = () => {
         triggerNotification(
           'PHOTO SAVED',
           `Face scan photo updated for ${u.name} (${rollKey}).`,
-          'available'
+          'info'
         );
       } catch (err) {
         console.error('Failed to save student photo:', err);
@@ -177,7 +177,7 @@ export const AdminUsersScreen: React.FC = () => {
       triggerNotification(
         isCurrentlyPaid ? 'PASS REVOKED' : 'FACE PASS ENABLED',
         `${u.name} (${rollKey}) marked as ${isCurrentlyPaid ? 'UNPAID' : 'PAID Day Scholar'}.`,
-        isCurrentlyPaid ? 'warning' : 'available'
+        isCurrentlyPaid ? 'delay' : 'info'
       );
     } catch (err) {
       console.error('Failed to update face pass:', err);
@@ -301,9 +301,9 @@ export const AdminUsersScreen: React.FC = () => {
       if (formRole === 'student') {
         const emailSent = Boolean(createRes?.emailStatus?.sent);
         if (emailSent) {
-          triggerNotification('BUS PASS SENT', `Official bus pass emailed to ${formEmail.trim()}.`, 'available');
+          triggerNotification('BUS PASS SENT', `Official bus pass emailed to ${formEmail.trim()}.`, 'info');
         } else {
-          triggerNotification('EMAIL NOT CONFIGURED', createRes?.emailStatus?.reason || 'Configure SMTP in backend/.env to send real emails.', 'warning');
+          triggerNotification('EMAIL NOT CONFIGURED', createRes?.emailStatus?.reason || 'Configure SMTP in backend/.env to send real emails.', 'delay');
         }
         const rollKey = formRollNo.trim().toUpperCase();
         const passId = `BUS-2026-${(rollKey || '001').slice(-3)}`;

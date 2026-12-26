@@ -89,7 +89,9 @@ export const createUser = async (req: Request, res: Response): Promise<void> => 
 
     // Generate sequential user_id in unified USR-XXX format for all roles
     const lastUserRes = await query(
-      "SELECT user_id FROM users WHERE user_id REGEXP '^USR-[0-9]+$' ORDER BY CAST(SUBSTRING(user_id, 5) AS UNSIGNED) DESC LIMIT 1"
+      process.env.DATABASE_URL
+        ? "SELECT user_id FROM users WHERE user_id ~ '^USR-[0-9]+$' ORDER BY CAST(SUBSTRING(user_id FROM 5) AS INTEGER) DESC LIMIT 1"
+        : "SELECT user_id FROM users WHERE user_id REGEXP '^USR-[0-9]+$' ORDER BY CAST(SUBSTRING(user_id, 5) AS UNSIGNED) DESC LIMIT 1"
     );
     let nextNum = 1;
     if (lastUserRes.rows.length > 0) {
